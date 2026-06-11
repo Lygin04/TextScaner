@@ -2,13 +2,9 @@ using System.Text;
 
 Console.OutputEncoding = Encoding.UTF8;
 
-PrintLine(ConsoleColor.Cyan, "┌──────────────────────────────────┐");
-PrintLine(ConsoleColor.Cyan, "│         TextScaner  v1.0         │");
-PrintLine(ConsoleColor.Cyan, "│  Поиск по файлам с выбором строк │");
-PrintLine(ConsoleColor.Cyan, "└──────────────────────────────────┘");
-Console.WriteLine();
+DrawHeader();
 
-// ─── Ввод ────────────────────────────────────────────────────────────────────
+// ─── Ввод ─────────────────────────────────────────────────────────────────────
 string folderPath = Ask("Путь к папке").Trim('"', '\'');
 if (!Directory.Exists(folderPath)) { Fail("Папка не найдена."); return; }
 
@@ -24,7 +20,7 @@ string outputPath = string.IsNullOrWhiteSpace(outRaw) ? defOut : outRaw;
 
 Console.WriteLine();
 
-// ─── Перечисление файлов ──────────────────────────────────────────────────────
+// ─── Перечисление файлов ───────────────────────────────────────────────────────
 List<string> files = Directory
     .EnumerateFiles(folderPath, "*", SearchOption.AllDirectories)
     .Where(f => !string.Equals(f, outputPath, StringComparison.OrdinalIgnoreCase))
@@ -33,14 +29,20 @@ List<string> files = Directory
 
 PrintLine(ConsoleColor.DarkGray, $"Файлов для поиска: {files.Count}");
 Console.WriteLine();
+Console.Write("  Нажмите любую клавишу для начала...");
+Console.ReadKey(true);
 
-// ─── Поиск и интерактивный выбор ─────────────────────────────────────────────
+// ─── Поиск и интерактивный выбор ──────────────────────────────────────────────
 var selected = new Dictionary<string, SortedSet<int>>(StringComparer.OrdinalIgnoreCase);
 bool quit = false;
+int fileIdx = 0;
+int totalMatches = 0;
+int totalSelected = 0;
 
 foreach (string filePath in files)
 {
     if (quit) break;
+    fileIdx++;
 
     string[] lines;
     try
@@ -50,23 +52,21 @@ foreach (string filePath in files)
     }
     catch { continue; }
 
-    bool headerPrinted = false;
     bool skipFile = false;
 
     for (int i = 0; i < lines.Length && !skipFile && !quit; i++)
     {
         if (!lines[i].Contains(keyword, StringComparison.OrdinalIgnoreCase)) continue;
 
-        if (!headerPrinted)
-        {
-            Console.WriteLine();
-            int w = 79;
-            try { w = Math.Min(Console.WindowWidth - 1, 100); } catch { }
-            PrintLine(ConsoleColor.Cyan, new string('═', w));
-            PrintLine(ConsoleColor.Cyan, $"  {filePath}");
-            PrintLine(ConsoleColor.Cyan, new string('═', w));
-            headerPrinted = true;
-        }
+        totalMatches++;
+        ClearScreen();
+        DrawHeader();
+        PrintStatus(fileIdx, files.Count, totalMatches, totalSelected, selected.Count);
+
+        int w = ConsoleWidth();
+        PrintLine(ConsoleColor.Cyan, new string('═', w));
+        PrintLine(ConsoleColor.Cyan, $"  {filePath}");
+        PrintLine(ConsoleColor.Cyan, new string('═', w));
 
         int from = Math.Max(0, i - ctxLines);
         int to   = Math.Min(lines.Length - 1, i + ctxLines);
@@ -106,7 +106,9 @@ foreach (string filePath in files)
                 if (!selected.TryGetValue(filePath, out SortedSet<int>? lineSet))
                     selected[filePath] = lineSet = new SortedSet<int>();
                 lineSet.Add(i + 1);
+                totalSelected++;
                 PrintLine(ConsoleColor.Green, "  ✓ Строка добавлена");
+                Thread.Sleep(400);
                 break;
             case 'S':
                 Console.WriteLine("[S]");
@@ -126,7 +128,9 @@ foreach (string filePath in files)
     }
 }
 
-// ─── Запись результатов ───────────────────────────────────────────────────────
+// ─── Запись результатов ────────────────────────────────────────────────────────
+ClearScreen();
+DrawHeader();
 Console.WriteLine();
 
 if (selected.Count == 0)
@@ -135,19 +139,48 @@ if (selected.Count == 0)
     return;
 }
 
-var sb = new StringBuilder();
-foreach (var (path, lineNums) in selected.OrderBy(x => x.Key))
-    sb.AppendLine($"{path} {string.Join(",", lineNums)}");
-
 string? outDir = Path.GetDirectoryName(outputPath);
 if (!string.IsNullOrEmpty(outDir))
     Directory.CreateDirectory(outDir);
-File.WriteAllText(outputPath, sb.ToString(), Encoding.UTF8);
+
+using (var writer = new StreamWriter(outputPath, append: false, Encoding.UTF8, bufferSize: 65536))
+{
+    foreach (var (path, lineNums) in selected.OrderBy(x => x.Key))
+        writer.WriteLine($"{path} {string.Join(",", lineNums)}");
+}
 
 PrintLine(ConsoleColor.Green, $"✓ Результаты сохранены: {outputPath}");
-PrintLine(ConsoleColor.Green, $"  Файлов: {selected.Count}   Строк: {selected.Values.Sum(s => s.Count)}");
+PrintLine(ConsoleColor.Green, $"  Файлов: {selected.Count}   Строк: {totalSelected}");
 
 // ─── Вспомогательные функции ──────────────────────────────────────────────────
+
+static void DrawHeader()
+{
+    PrintLine(ConsoleColor.Cyan, "┌──────────────────────────────────┐");
+    PrintLine(ConsoleColor.Cyan, "│         TextScaner  v1.0         │");
+    PrintLine(ConsoleColor.Cyan, "│  Поиск по файлам с выбором строк │");
+    PrintLine(ConsoleColor.Cyan, "└──────────────────────────────────┘");
+    Console.WriteLine();
+}
+
+static void PrintStatus(int fileIdx, int totalFiles, int matches, int selectedLines, int selectedFiles)
+{
+    Console.ForegroundColor = ConsoleColor.DarkGray;
+    Console.WriteLine(
+        $"  Файл {fileIdx}/{totalFiles}  │  Совпадений: {matches}  │  Выбрано: {selectedLines} строк в {selectedFiles} файлах");
+    Console.ResetColor();
+    Console.WriteLine();
+}
+
+static void ClearScreen()
+{
+    try { Console.Clear(); } catch { }
+}
+
+static int ConsoleWidth()
+{
+    try { return Math.Min(Console.WindowWidth - 1, 100); } catch { return 79; }
+}
 
 static char ReadAction()
 {
